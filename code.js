@@ -31,7 +31,7 @@ function doPost(e) {
     if (contents.message && contents.message.new_chat_members) {
       var chatId = contents.message.chat.id;
       var welcomeText = "Здравия желаю, товарищи студенты! Студент Мбапенко в чат взвода прибыл.\n\n" +
-        "**Доступные приказы:**\n" + 
+        "Доступные приказы:\n" + 
         "- Мбапенко, доложи обстановку\n" +
         "- Мбапенко, вызови рандомного студента\n" +
         "- Мбапенко, напомни (что-то сделать)\n" +
@@ -283,7 +283,7 @@ function sendRandomStudent(chatId) {
   var randomIndex = Math.floor(Math.random() * students.length);
   var randomStudent = students[randomIndex];
   
-  var msg = "Есть. Случайный студент: **" + randomStudent + "**";
+  var msg = "Есть. Случайный студент: " + randomStudent;
   sendMessage(chatId, msg);
 }
 
@@ -340,7 +340,7 @@ function sendCurrentStatus(chatId) {
     if (result.success) {
     var dutyStudent = result.duty;
     var paradeStudent = result.parade;
-    var msg = "Есть. **Актуальное назначение:**\n\n" +
+    var msg = "Есть. Актуальное назначение:\n\n" +
               "Дежурный: студент " + dutyStudent + "\n" +
               "Нарядный: студент " + paradeStudent;
               
