@@ -222,8 +222,7 @@ function rateStudent(chatId, surname, action) {
     }
 
     messageText =
-      "Студент " + check.only_surname + "! Вам объявляется респект.\n" +
-      "Чтобы он был засчитан, ответьте на это сообщение фразой: «Служу России»";
+      "Студент " + check.only_surname + "! Вам объявляется респект";
 
     messageId = sendMessage(chatId, messageText);
 
