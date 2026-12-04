@@ -49,6 +49,13 @@ function doPost(e) {
       var text = contents.message.text.trim();
       var lowerText = text.toLowerCase();
 
+      // Проверка подтверждения респекта/косяка через ответ на сообщение бота
+      if (contents.message.reply_to_message && contents.message.reply_to_message.message_id) {
+        if (handleConfirmationReply(chatId, contents.message.reply_to_message.message_id, text)) {
+          return;
+          }
+      }
+
       if (lowerText === "мбапенко") {
         sendMessage(chatId, "Я");
         return;
@@ -199,15 +206,60 @@ function removeReminderByLink(chatId, replyText) {
 }
 
 function rateStudent(chatId, surname, action) {
-  var targetCol = (action === "косяк") ? 5 : 6; // Столбец E (5) или F (6)
-  var result = addPointBySurname(surname, targetCol);
-  
-  if (result.success) {
-    var emoji = (action === "косяк") ? "Позор!" : "Ура!";
-    var verb = (action === "косяк") ? "Вы допустили" : "Вам объявляется";
-    sendMessage(chatId, "Студент **" + result.only_surname + "! " + verb + " " + action + ". " + emoji + "\nВаш рейтинг: " + result.newValue + ".");
-  } else {
-    sendMessage(chatId, "Студент с фамилией **" + surname + "** не найден в таблице");
+  action = normalizeAnswer_(action);
+
+  var targetCol = (action === "косяк") ? 5 : 6; // 5 = E, 6 = F
+  var messageText;
+  var messageId;
+
+  // РЕСПЕКТ: сначала не начисляем, ждём подтверждение "Служу России"
+  if (action === "респект") {
+    var check = addPointsBySurname(surname, targetCol, 0);
+
+    if (!check.success) {
+      sendMessage(chatId, "Студент с фамилией " + surname + " не найден в таблице");
+      return;
+    }
+
+    messageText =
+      "Студент " + check.only_surname + "! Вам объявляется респект.\n" +
+      "Чтобы он был засчитан, ответьте на это сообщение фразой: «Служу России»";
+
+    messageId = sendMessage(chatId, messageText);
+
+    if (messageId) {
+      setPending_(chatId, messageId, {
+        type: "respect",
+        surname: surname,
+        col: targetCol
+      });
+    }
+
+    return;
+  }
+
+  // КОСЯК: сначала ставим 2 косяка, потом можно уменьшить до 1 через "Виноват"
+  if (action === "косяк") {
+    var result = addPointsBySurname(surname, targetCol, 2);
+
+    if (!result.success) {
+      sendMessage(chatId, "Студент с фамилией " + surname + " не найден в таблице");
+      return;
+    }
+
+    messageText =
+      "Студент " + result.only_surname + "! Вы допустили косяк.\n" +
+      "Чтобы косяк не удвоился, ответьте на это сообщение фразой: «Виноват»";
+
+    messageId = sendMessage(chatId, messageText);
+
+    if (messageId) {
+      setPending_(chatId, messageId, {
+        type: "fault",
+        surname: surname,
+        col: targetCol
+      });
+    }
   }
 }
 
@@ -300,15 +352,240 @@ function sendCurrentStatus(chatId) {
 function sendMessage(chatId, text) {
   var targetChatId = chatId || CHAT_ID;
   var url = "https://api.telegram.org/bot" + TOKEN + "/sendMessage";
+
   var payload = {
     "chat_id": targetChatId,
-    "text": text,
-    "parse_mode": "Markdown"
+    "text": text
   };
+
   var options = {
     "method": "post",
     "contentType": "application/json",
-    "payload": JSON.stringify(payload)
+    "payload": JSON.stringify(payload),
+    "muteHttpExceptions": true
   };
-  UrlFetchApp.fetch(url, options);
+
+  try {
+    var response = UrlFetchApp.fetch(url, options);
+    var data = JSON.parse(response.getContentText());
+
+    if (data && data.ok && data.result) {
+      return data.result.message_id;
+    } else {
+      Logger.log("Telegram error: " + response.getContentText());
+    }
+  } catch (err) {
+    Logger.log("Ошибка sendMessage: " + err.toString());
+  }
+
+  return null;
+}
+
+function normalizeAnswer_(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-zа-яё0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function handleConfirmationReply(chatId, replyToMessageId, text) {
+  var pending = getPending_(chatId, replyToMessageId);
+
+  if (!pending) {
+    return false;
+  }
+
+  var answer = normalizeAnswer_(text);
+  var result;
+
+  // Подтверждение респекта
+  if (pending.type === "respect") {
+    if (answer !== "служу россии") {
+      sendMessage(
+        chatId,
+        "Для подтверждения респекта нужно ответить на это сообщение фразой: «Служу России»"
+      );
+      return true;
+    }
+
+    result = addPointsBySurname(pending.surname, pending.col, 1);
+
+    if (result.success) {
+      sendMessage(
+        chatId,
+        "Есть! Студент " + result.only_surname + ", респект засчитан.\n" +
+        "Ваш рейтинг: " + result.newValue
+      );
+    } else {
+      sendMessage(
+        chatId,
+        "Не удалось засчитать респект: студент не найден в таблице."
+      );
+    }
+
+    removePending_(chatId, replyToMessageId);
+    return true;
+  }
+
+  // Подтверждение косяка
+  if (pending.type === "fault") {
+    if (answer !== "виноват") {
+      sendMessage(
+        chatId,
+        "Чтобы косяк был уменьшен до 1, нужно ответить на это сообщение фразой: «Виноват»"
+      );
+      return true;
+    }
+
+    result = addPointsBySurname(pending.surname, pending.col, -1);
+
+    if (result.success) {
+      sendMessage(
+        chatId,
+        "Есть! Студент " + result.only_surname + ", косяк подтвержден, извинения приняты.\n" +
+        "Ваш рейтинг: " + result.newValue
+      );
+    } else {
+      sendMessage(
+        chatId,
+        "Не удалось подтвердить косяк: студент не найден в таблице"
+      );
+    }
+
+    removePending_(chatId, replyToMessageId);
+    return true;
+  }
+
+  removePending_(chatId, replyToMessageId);
+  return false;
+}
+
+var PENDING_CONFIRMATIONS_KEY = "PENDING_CONFIRMATIONS";
+
+function getPendingMap_() {
+  var raw = PropertiesService.getScriptProperties().getProperty(PENDING_CONFIRMATIONS_KEY) || "{}";
+
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return {};
+  }
+}
+
+function savePendingMap_(map) {
+  PropertiesService.getScriptProperties().setProperty(
+    PENDING_CONFIRMATIONS_KEY,
+    JSON.stringify(map)
+  );
+}
+
+function getPending_(chatId, messageId) {
+  var map = getPendingMap_();
+  var key = chatId + ":" + messageId;
+
+  return map[key] || null;
+}
+
+function setPending_(chatId, messageId, data) {
+  var lock = LockService.getScriptLock();
+
+  try {
+    lock.waitLock(3000);
+  } catch (e) {
+    // Если не удалось получить блокировку, всё равно пробуем сохранить
+  }
+
+  try {
+    var map = getPendingMap_();
+    var now = new Date().getTime();
+
+    // Чистим старые ожидания старше 24 часов
+    for (var key in map) {
+      if (map[key] && map[key].createdAt && now - map[key].createdAt > 24 * 60 * 60 * 1000) {
+        delete map[key];
+      }
+    }
+
+    map[chatId + ":" + messageId] = {
+      type: data.type,
+      surname: data.surname,
+      col: data.col,
+      createdAt: now
+    };
+
+    savePendingMap_(map);
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (e) {
+      // ignore
+    }
+  }
+}
+
+function removePending_(chatId, messageId) {
+  var lock = LockService.getScriptLock();
+
+  try {
+    lock.waitLock(3000);
+  } catch (e) {
+    // ignore
+  }
+
+  try {
+    var map = getPendingMap_();
+    delete map[chatId + ":" + messageId];
+    savePendingMap_(map);
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (e) {
+      // ignore
+    }
+  }
+}
+
+function addPointsBySurname(surname, colIndex, points) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+  var lastRow = sheet.getLastRow();
+
+  if (lastRow < 3) {
+    return { success: false };
+  }
+
+  var values = sheet.getRange(3, 1, lastRow - 2, 2).getValues();
+  var normalizedSurname = String(surname).toLowerCase().trim();
+
+  for (var i = 0; i < values.length; i++) {
+    var dbSurname = String(values[i][0]).trim();
+    var dbName = String(values[i][1]).trim();
+
+    if (dbSurname.toLowerCase() === normalizedSurname) {
+      var rowIndex = i + 3;
+      var cell = sheet.getRange(rowIndex, colIndex);
+      var currentValue = Number(cell.getValue()) || 0;
+      var newValue = currentValue + points;
+
+      if (newValue < 0) {
+        newValue = 0;
+      }
+
+      if (points !== 0) {
+        cell.setValue(newValue);
+        SpreadsheetApp.flush();
+      }
+
+      var totalValue = sheet.getRange(rowIndex, 7).getValue();
+
+      return {
+        success: true,
+        fullName: dbSurname + " " + dbName,
+        only_surname: dbSurname,
+        newValue: totalValue
+      };
+    }
+  }
+
+  return { success: false };
 }
