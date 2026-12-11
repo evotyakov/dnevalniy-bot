@@ -115,7 +115,11 @@ function doPost(e) {
 }
 
 function sendWeeklyReport(chatId) {
-  chatId = chatId || CHAT_ID;
+  // Триггер по времени передаёт первым аргументом объект события, а не ID чата.
+  // Поэтому используем аргумент, только если это действительно ID чата.
+  if (typeof chatId !== "string" && typeof chatId !== "number") {
+    chatId = CHAT_ID;
+  }
 
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
   var intro = "Здравия желаю, товарищи студенты! Завтра пятница, день военной подготовки. Не забудьте: \n\n";
@@ -349,7 +353,10 @@ function sendCurrentStatus(chatId) {
 }
 
 function sendMessage(chatId, text) {
-  var targetChatId = chatId || CHAT_ID;
+  // Защита от передачи объекта события триггера вместо ID чата.
+  var hasChatId =
+    (typeof chatId === "string" && chatId !== "") || typeof chatId === "number";
+  var targetChatId = hasChatId ? chatId : CHAT_ID;
   var url = "https://api.telegram.org/bot" + TOKEN + "/sendMessage";
 
   var payload = {
